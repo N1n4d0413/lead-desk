@@ -328,3 +328,97 @@ test('lead listing returns correct owner names and note counts', async () => {
     await t.close();
   }
 });
+
+
+test('duplicate submission IDs create only one lead and one email', async () => {
+  const t = await startTestServer();
+
+  try {
+    const payload = {
+      name: 'Rahul Sharma',
+      email: 'rahul@example.com',
+      message: 'Interested in a website',
+      team: 'sales',
+      submission_id: 'submission-123'
+    };
+
+    const [first, second] = await Promise.all([
+      t.request('/api/leads', {
+        method: 'POST',
+        body: payload
+      }),
+      t.request('/api/leads', {
+        method: 'POST',
+        body: payload
+      })
+    ]);
+
+    assert.deepEqual(
+      [first.status, second.status].sort(),
+      [200, 201]
+    );
+
+    assert.equal(first.body.id, second.body.id);
+
+    const leadCount = t.db.prepare(
+      'SELECT COUNT(*) AS count FROM leads'
+    ).get().count;
+
+    const emailCount = t.db.prepare(
+      'SELECT COUNT(*) AS count FROM outbox'
+    ).get().count;
+
+    assert.equal(leadCount, 1);
+    assert.equal(emailCount, 1);
+
+  } finally {
+    await t.close();
+  }
+});
+
+test('different submission IDs create separate leads', async () => {
+  const t = await startTestServer();
+
+  try {
+    const basePayload = {
+      name: 'Rahul Sharma',
+      email: 'rahul@example.com',
+      message: 'Interested in a website',
+      team: 'sales'
+    };
+
+    const first = await t.request('/api/leads', {
+      method: 'POST',
+      body: {
+        ...basePayload,
+        submission_id: 'submission-A'
+      }
+    });
+
+    const second = await t.request('/api/leads', {
+      method: 'POST',
+      body: {
+        ...basePayload,
+        submission_id: 'submission-B'
+      }
+    });
+
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+
+    assert.notEqual(first.body.id, second.body.id);
+
+    assert.equal(
+      t.db.prepare('SELECT COUNT(*) AS count FROM leads').get().count,
+      2
+    );
+
+    assert.equal(
+      t.db.prepare('SELECT COUNT(*) AS count FROM outbox').get().count,
+      2
+    );
+
+  } finally {
+    await t.close();
+  }
+});

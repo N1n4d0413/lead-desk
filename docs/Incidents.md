@@ -1,272 +1,227 @@
-# Lead Desk — Incident Investigation Report
+# Lead Desk — Incident Report
 
-**Project:** Lead Desk  
-**Assignment:** Software Developer Intern — Round 1  
-**Repository:** https://github.com/N1n4d0413/lead-desk  
-**Developer:** Ninad Kathe  
-**Status:** In Progress
+## Overview
 
----
+This document records the six issues identified in the Lead Desk application, their root causes, the fixes implemented, and the regression tests added to prevent recurrence.
 
-## Table of Contents
-
-1. [Bug 1 — Missing Late-Night Leads](#bug-1--missing-late-night-leads)
-2. [Bug 2 — Leads Today Counter Resets](#bug-2--leads-today-counter-resets)
-3. [Bug 3 — Slow Leads Listing](#bug-3--slow-leads-listing)
-4. [Bug 4 — Unauthorized Lead Visibility](#bug-4--unauthorized-lead-visibility)
-5. [Bug 5 — Missing Notes After Migration](#bug-5--missing-notes-after-migration)
-6. [Bug 6 — Duplicate Leads and Thank-You Messages](#bug-6--duplicate-leads-and-thank-you-messages)
+All six incidents have been resolved and tested.
 
 ---
 
-# Bug 1 — Missing Late-Night Leads
+## Incident 1: Late-Night Leads Missing from Daily Summary
 
-**Status:** Not Started  
-**Affected Area:** Daily Digest  
-**Relevant Files:** `server/lib/digest.js`
+**Status:** Resolved  
+**Area:** Daily digest / Date handling
 
-### 1. Problem Description
-Describe the reported problem and its impact on the application.
+### Issue
+Leads submitted late at night were missing from the following morning's daily summary.
 
-### 2. Reproduction Steps
-Document how the problem was reproduced.
+### Root Cause
+The digest date-window calculation handled date boundaries inconsistently. This could result in records near midnight being excluded from the intended reporting day.
 
-### 3. Investigation
-Explain the relevant code paths, observations and debugging process.
+### Fix Implemented
+- Made the digest window explicitly use the Asia/Kolkata timezone (IST).
+- Calculated the previous calendar day's boundaries in IST.
+- Converted those boundaries to UTC for querying the database.
+- Changed the query to use a half-open interval (`>= start` and `< end`) to avoid boundary ambiguity.
 
-### 4. Root Cause
-Explain the actual technical reason behind the problem.
+### Regression Test
+Added tests covering:
+- The expected previous-day date.
+- The exact UTC boundaries of the IST reporting window.
+- Leads submitted late at night.
+- Leads outside the reporting window.
 
-### 5. Fix Implemented
-Describe the changes made and why they resolve the problem.
-
-### 6. Regression Test
-- Test file:
-- Test case:
-- Expected behaviour:
-- Actual result:
-
-### 7. Verification
-- [ ] Regression test fails before the fix.
-- [ ] Regression test passes after the fix.
-- [ ] Existing tests pass.
-- [ ] Manual verification completed.
-
-### 8. Commit
-- Commit hash:
-- Commit message:
+**Result:** Regression tests pass.
 
 ---
 
-# Bug 2 — Leads Today Counter Resets
+## Incident 2: Leads Today Counter Resets on the Live Site
 
-**Status:** Not Started  
-**Affected Area:** Dashboard Statistics  
-**Relevant Files:** `server/app.js`
+**Status:** Resolved  
+**Area:** Dashboard statistics / Data persistence
 
-### 1. Problem Description
+### Issue
+The dashboard's Leads Today counter reset unexpectedly on the live application, even though the leads were still stored in the database.
 
-### 2. Reproduction Steps
+### Root Cause
+The counter was maintained using an in-memory variable inside the application process. It was therefore not persistent and could reset when the application restarted or another application instance handled the request.
 
-### 3. Investigation
+### Fix Implemented
+- Removed the in-memory counter.
+- Made SQLite the source of truth for the statistic.
+- Calculate the count directly from persisted lead records.
+- Use IST calendar-day boundaries converted to UTC.
+- Use a half-open date interval to avoid counting records from adjacent days.
 
-### 4. Root Cause
+### Regression Test
+Added tests covering:
+- Counting leads created on the current IST calendar day.
+- Excluding leads from previous and future days.
+- Returning zero when no leads exist for the current day.
 
-### 5. Fix Implemented
-
-### 6. Regression Test
-- Test file:
-- Test case:
-- Expected behaviour:
-- Actual result:
-
-### 7. Verification
-- [ ] Regression test fails before the fix.
-- [ ] Regression test passes after the fix.
-- [ ] Existing tests pass.
-- [ ] Server restart behaviour verified.
-
-### 8. Commit
-- Commit hash:
-- Commit message:
+**Result:** Regression tests pass.
 
 ---
 
-# Bug 3 — Slow Leads Listing
+## Incident 3: Lead List Takes Several Seconds to Load
 
-**Status:** Not Started  
-**Affected Area:** Leads API / Database Queries  
-**Relevant Files:** `server/app.js`, database migrations
+**Status:** Resolved  
+**Area:** Database queries / Performance
 
-### 1. Problem Description
+### Issue
+The lead list became slow when loading a few hundred records.
 
-### 2. Reproduction Steps
+### Root Cause
+The endpoint used an N+1 query pattern. It first fetched the leads and then executed additional database queries for individual lead records to retrieve owner information and note counts.
 
-### 3. Investigation
+This caused the number of database queries to increase with the number of leads.
 
-### 4. Root Cause
+### Fix Implemented
+- Replaced the repeated per-lead queries with a consolidated SQL query.
+- Used a `LEFT JOIN` to retrieve owner information.
+- Used an aggregated subquery to calculate note counts.
+- Preserved the existing access-control filtering and ordering.
 
-### 5. Fix Implemented
+### Regression Test
+Added tests verifying:
+- Correct owner information.
+- Correct note counts.
+- Correct handling of leads without assigned owners.
 
-### 6. Regression Test
-- Test file:
-- Test case:
-- Expected behaviour:
-- Actual result:
-
-### 7. Performance Verification
-- Initial query count:
-- Optimized query count:
-- Initial response time:
-- Optimized response time:
-
-### 8. Verification
-- [ ] Regression tests pass.
-- [ ] Lead ownership is preserved.
-- [ ] Notes count is correct.
-- [ ] Existing tests pass.
-
-### 9. Commit
-- Commit hash:
-- Commit message:
+**Result:** Regression tests pass.
 
 ---
 
-# Bug 4 — Unauthorized Lead Visibility
+## Incident 4: Sales Manager Can Access Accounts Team Leads
 
-**Status:** Not Started  
-**Affected Area:** Role-Based Access Control  
-**Relevant Files:** `server/lib/access.js`, `server/app.js`
+**Status:** Resolved  
+**Area:** Authorization / Role-based access control
 
-### 1. Problem Description
+### Issue
+A manager could access leads belonging to another team.
 
-### 2. Expected Permission Model
+### Root Cause
+The original access-control logic treated managers as having unrestricted lead access. Additionally, individual lead-detail and note-creation endpoints did not consistently enforce the same access restrictions as the lead-list endpoint.
 
-| Role | Expected Access |
-|---|---|
-| Admin | All leads |
-| Manager | All leads belonging to their team |
-| Member | Own assigned and unassigned team leads |
+### Fix Implemented
+Updated the authorization logic to enforce role-based access:
 
-### 3. Reproduction Steps
+- **Admin:** Can access all leads.
+- **Manager:** Can access leads belonging to their own team.
+- **Member:** Can access leads within their team according to assignment rules.
 
-### 4. Investigation
+Applied the access scope to:
+- Lead listing.
+- Individual lead retrieval.
+- Note creation.
 
-### 5. Root Cause
+Unauthorized lead access returns `404` to avoid revealing whether an inaccessible resource exists.
 
-### 6. Fix Implemented
+### Regression Test
+Added tests covering:
+- Manager access to their own team's leads.
+- Manager restrictions against other teams.
+- Member and admin access rules.
+- Direct access to leads outside the user's scope.
+- Attempts to add notes to inaccessible leads.
 
-### 7. Regression Tests
-- Admin access:
-- Manager team restriction:
-- Member ownership restriction:
-- Direct lead retrieval:
-- Unauthorized note creation:
-
-### 8. Verification
-- [ ] Admin permissions verified.
-- [ ] Manager permissions verified.
-- [ ] Member permissions verified.
-- [ ] Unauthorized API requests rejected.
-- [ ] Existing tests pass.
-
-### 9. Commit
-- Commit hash:
-- Commit message:
+**Result:** All regression tests pass.
 
 ---
 
-# Bug 5 — Missing Notes After Migration
+## Incident 5: Existing Notes Appear Empty After Database Migration
 
-**Status:** Not Started  
-**Affected Area:** Database Migrations  
-**Relevant Files:** `server/migrations/`, `server/db.js`
+**Status:** Resolved  
+**Area:** Database migrations / Data integrity
 
-### 1. Problem Description
+### Issue
+Existing notes appeared empty after the database migration that introduced the `content` column.
 
-### 2. Reproduction Steps
+### Root Cause
+The original migration added the `content` column but used an incorrect condition in its backfill statement:
 
-### 3. Investigation
+```sql
+UPDATE notes
+SET content = body
+WHERE content IS NOT NULL;
+```
 
-### 4. Root Cause
+Newly added columns contain `NULL` for existing records, so the condition prevented the required backfill.
 
-### 5. Fix Implemented
-Document the new migration and the data backfill strategy.
+### Fix Implemented
+- Preserved the previously applied migrations.
+- Added a new migration to backfill records where `content` is `NULL`.
 
-### 6. Regression Test
-- Test file:
-- Legacy data setup:
-- Expected behaviour:
-- Actual result:
+```sql
+UPDATE notes
+SET content = body
+WHERE content IS NULL;
+```
 
-### 7. Verification
-- [ ] Existing notes restored.
-- [ ] New notes remain functional.
-- [ ] Historical migrations preserved.
-- [ ] New migration runs successfully.
-- [ ] Existing tests pass.
+This ensures existing note content is retained without overwriting records that already contain a value.
 
-### 8. Commit
-- Commit hash:
-- Commit message:
+### Regression Test
+Added migration tests covering:
+- Applying the original notes migrations.
+- Creating notes using the original schema.
+- Applying the new backfill migration.
+- Verifying that existing content is restored.
+- Verifying that non-null content remains unchanged.
+- Verifying that the migration is not applied repeatedly.
 
----
-
-# Bug 6 — Duplicate Leads and Thank-You Messages
-
-**Status:** Not Started  
-**Affected Area:** Enquiry Submission / Email Delivery  
-**Relevant Files:** `server/app.js`, `web/src/EnquiryForm.jsx`, database migrations
-
-### 1. Problem Description
-
-### 2. Reproduction Steps
-
-### 3. Investigation
-
-### 4. Root Cause
-
-### 5. Fix Implemented
-Document the idempotency mechanism and duplicate request handling.
-
-### 6. Regression Test
-- Same submission ID:
-- Repeated submission:
-- Different submission IDs:
-- Thank-you email count:
-
-### 7. Verification
-- [ ] Duplicate leads prevented.
-- [ ] Duplicate thank-you messages prevented.
-- [ ] Different submissions work normally.
-- [ ] Concurrent requests handled correctly.
-- [ ] Existing tests pass.
-
-### 8. Commit
-- Commit hash:
-- Commit message:
+**Result:** Migration regression tests pass.
 
 ---
 
-# Final Verification Summary
+## Incident 6: Duplicate Thank-You Emails and Duplicate Leads
 
-| Bug | Fix Implemented | Regression Test | Verified |
-|---|---|---|---|
-| 1. Late-night leads | Pending | Pending | Pending |
-| 2. Daily counter | Pending | Pending | Pending |
-| 3. Slow listing | Pending | Pending | Pending |
-| 4. Access control | Pending | Pending | Pending |
-| 5. Missing notes | Pending | Pending | Pending |
-| 6. Duplicate submissions | Pending | Pending | Pending |
+**Status:** Resolved  
+**Area:** API idempotency / Duplicate submissions
 
-## Final Submission Checklist
+### Issue
+Users could submit the enquiry form multiple times, resulting in duplicate lead records and duplicate thank-you emails.
 
-- [ ] All six bugs fixed.
-- [ ] Regression tests added.
-- [ ] All existing tests pass.
-- [ ] No unnecessary application rewrites.
-- [ ] Database migrations verified.
-- [ ] INCIDENTS.md completed.
-- [ ] TRANSCRIPT.md completed.
-- [ ] Changes committed and pushed.
-- [ ] Repository is publicly accessible.
+### Root Cause
+Although the frontend generated a `submission_id`, the backend did not enforce idempotency using that identifier.
+
+Repeated requests with the same submission identifier could therefore create multiple records and trigger multiple email sends.
+
+### Fix Implemented
+- Added a partial unique index on `submission_id`.
+- Kept support for existing requests where `submission_id` is `NULL`.
+- Used an SQLite conflict-handling insert to prevent duplicate records.
+- Returned the existing lead when a duplicate submission was received.
+- Triggered the thank-you email only when a new lead was successfully created.
+
+### Regression Test
+Added tests covering:
+- Repeated requests with the same submission identifier.
+- Concurrent duplicate submissions.
+- Ensuring only one lead is created.
+- Ensuring only one thank-you email is generated.
+- Allowing separate submissions with different identifiers.
+
+**Result:** Regression tests pass.
+
+---
+
+## Final Verification
+
+| # | Incident | Status |
+|---|---|---|
+| 1 | Late-night leads missing from daily summary | Resolved |
+| 2 | Leads Today counter resetting | Resolved |
+| 3 | Slow lead-list loading | Resolved |
+| 4 | Cross-team lead access | Resolved |
+| 5 | Existing notes appearing empty | Resolved |
+| 6 | Duplicate leads and thank-you emails | Resolved |
+
+### Verification Summary
+
+- All six reported issues have been addressed.
+- Regression tests have been added for all six fixes.
+- The test suite has been executed successfully.
+- Existing application structure and technology stack have been retained.
+
+**Final Status: All six incidents resolved.**

@@ -34,31 +34,100 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   });
 
   // Public enquiry form.
+  // app.post('/api/leads', async (req, res) => {
+  //   const { name, email, phone, message, team, submission_id } = req.body ?? {};
+  //   if (!name?.trim() || !email?.includes('@') || !message?.trim()) {
+  //     return res.status(400).json({ error: 'Name, a valid email and a message are required' });
+  //   }
+  //   const leadTeam = TEAMS.includes(team) ? team : 'sales';
+
+  //   await mailer.send({
+  //     to: email,
+  //     subject: 'Thanks for your enquiry',
+  //     body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
+  //   });
+
+  //   const result = db
+  //     .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
+  //     .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
+
+  //   // removed in memory increments
+  //   // if (clock().toDateString() !== counterDay) {
+  //   //   counterDay = clock().toDateString();
+  //   //   leadsToday = 0;
+  //   // }
+  //   // leadsToday += 1;
+
+  //   res.status(201).json({ id: Number(result.lastInsertRowid) });
+  // });
+
+  //new 
   app.post('/api/leads', async (req, res) => {
-    const { name, email, phone, message, team, submission_id } = req.body ?? {};
+    const {
+      name,
+      email,
+      phone,
+      message,
+      team,
+      submission_id
+    } = req.body ?? {};
+
     if (!name?.trim() || !email?.includes('@') || !message?.trim()) {
-      return res.status(400).json({ error: 'Name, a valid email and a message are required' });
+      return res.status(400).json({
+        error: 'Name, a valid email and a message are required'
+      });
     }
+
     const leadTeam = TEAMS.includes(team) ? team : 'sales';
 
+    const submissionId =
+      typeof submission_id === 'string' && submission_id.trim()
+        ? submission_id.trim()
+        : null;
+
+    // Attempt insertion atomically.
+    const result = db.prepare(`
+      INSERT INTO leads
+        (name, email, phone, message, team, submission_id)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(submission_id)
+      WHERE submission_id IS NOT NULL
+      DO NOTHING
+    `).run(
+      name.trim(),
+      email.trim(),
+      phone ?? null,
+      message.trim(),
+      leadTeam,
+      submissionId
+    );
+
+    // Submission already exists.
+    if (result.changes === 0) {
+      const existingLead = db.prepare(`
+        SELECT id FROM leads
+        WHERE submission_id = ?
+      `).get(submissionId);
+
+      return res.status(200).json({
+        id: Number(existingLead.id),
+        duplicate: true
+      });
+    }
+
+    const leadId = Number(result.lastInsertRowid);
+
+    // Send email only for newly created leads.
     await mailer.send({
-      to: email,
+      to: email.trim(),
       subject: 'Thanks for your enquiry',
       body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
     });
 
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
-
-    // removed in memory increments
-    // if (clock().toDateString() !== counterDay) {
-    //   counterDay = clock().toDateString();
-    //   leadsToday = 0;
-    // }
-    // leadsToday += 1;
-
-    res.status(201).json({ id: Number(result.lastInsertRowid) });
+    res.status(201).json({
+      id: leadId,
+      duplicate: false
+    });
   });
 
   // app.get('/api/stats', (req, res) => {
