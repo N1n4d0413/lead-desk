@@ -294,3 +294,37 @@ test('stats returns zero when no leads exist today', async () => {
     await t.close();
   }
 });
+
+test('lead listing returns correct owner names and note counts', async () => {
+  const t = await createAccessFixture();
+
+  try {
+    const insertNote = t.db.prepare(`
+      INSERT INTO notes (lead_id, author_id, body, content)
+      VALUES (?, ?, ?, ?)
+    `);
+
+    insertNote.run(101, 4, 'First note', 'First note');
+    insertNote.run(101, 4, 'Second note', 'Second note');
+
+    const res = await t.request('/api/leads', {
+      userId: 1
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.length, 5);
+
+    const ownedLead = res.body.find(lead => lead.id === 101);
+
+    assert.equal(ownedLead.owner_name, 'User 4');
+    assert.equal(ownedLead.notes_count, 2);
+
+    const unassignedLead = res.body.find(lead => lead.id === 103);
+
+    assert.equal(unassignedLead.owner_name, null);
+    assert.equal(unassignedLead.notes_count, 0);
+
+  } finally {
+    await t.close();
+  }
+});
