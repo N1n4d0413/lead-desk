@@ -215,3 +215,82 @@ test('users cannot add notes to leads outside their scope', async () => {
     await t.close();
   }
 });
+
+
+test('stats counts persisted leads created today in IST', async () => {
+  const fixedNow = new Date('2026-12-23T10:00:00.000Z');
+
+  const t = await startTestServer({
+    clock: () => new Date(fixedNow)
+  });
+
+  try {
+    const insertLead = t.db.prepare(`
+      INSERT INTO leads
+        (name, email, message, team, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+
+    // Two leads received today in IST.
+    insertLead.run(
+      'Today Lead 1',
+      'today1@test.example',
+      'Enquiry 1',
+      'sales',
+      '2026-12-23T04:30:00.000Z'
+    );
+
+    insertLead.run(
+      'Today Lead 2',
+      'today2@test.example',
+      'Enquiry 2',
+      'accounts',
+      '2026-12-23T12:00:00.000Z'
+    );
+
+    // One lead from yesterday in IST.
+    insertLead.run(
+      'Yesterday Lead',
+      'yesterday@test.example',
+      'Old enquiry',
+      'sales',
+      '2026-12-22T18:29:59.999Z'
+    );
+
+    // One lead from tomorrow in IST.
+    insertLead.run(
+      'Tomorrow Lead',
+      'tomorrow@test.example',
+      'Future enquiry',
+      'accounts',
+      '2026-12-23T18:30:00.000Z'
+    );
+
+    const res = await t.request('/api/stats');
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, {
+      leadsToday: 2
+    });
+
+  } finally {
+    await t.close();
+  }
+});
+
+test('stats returns zero when no leads exist today', async () => {
+  const t = await startTestServer({
+    clock: () => new Date('2026-12-23T10:00:00.000Z')
+  });
+
+  try {
+    const res = await t.request('/api/stats');
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, {
+      leadsToday: 0
+    });
+  } finally {
+    await t.close();
+  }
+});

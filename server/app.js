@@ -10,8 +10,9 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   app.use(express.json());
 
   // Counter for the dashboard. Reset when the day changes.
-  let leadsToday = 0;
-  let counterDay = clock().toDateString();
+  // let leadsToday = 0;
+  // let counterDay = clock().toDateString();
+  // removed the in memory counter for BUG 2
 
   function currentUser(req) {
     const id = Number(req.get('x-user-id'));
@@ -50,17 +51,56 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
       .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
       .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
 
-    if (clock().toDateString() !== counterDay) {
-      counterDay = clock().toDateString();
-      leadsToday = 0;
-    }
-    leadsToday += 1;
+    // removed in memory increments
+    // if (clock().toDateString() !== counterDay) {
+    //   counterDay = clock().toDateString();
+    //   leadsToday = 0;
+    // }
+    // leadsToday += 1;
 
     res.status(201).json({ id: Number(result.lastInsertRowid) });
   });
 
+  // app.get('/api/stats', (req, res) => {
+  //   res.json({ leadsToday });
+  // });
+  //replaceing stats to acutally fetch the leads from the db
+
   app.get('/api/stats', (req, res) => {
-    res.json({ leadsToday });
+    const now = clock();
+
+    // IST offset: UTC + 5 hours 30 minutes.
+    const IST_OFFSET = 5.5 * 60 * 60 * 1000;
+
+    // Get the current calendar date in IST.
+    const istNow = new Date(now.getTime() + IST_OFFSET);
+
+    const year = istNow.getUTCFullYear();
+    const month = istNow.getUTCMonth();
+    const day = istNow.getUTCDate();
+
+    // Convert IST midnight boundaries into UTC.
+    const startOfDay = new Date(
+      Date.UTC(year, month, day) - IST_OFFSET
+    ).toISOString();
+
+    const startOfNextDay = new Date(
+      Date.UTC(year, month, day + 1) - IST_OFFSET
+    ).toISOString();
+
+    // Fetch today's lead count directly from SQLite.
+    const result = db.prepare(`
+    SELECT COUNT(*) AS leadsToday
+    FROM leads
+    WHERE created_at >= ?
+      AND created_at < ?
+  `).get(startOfDay, startOfNextDay);
+
+    // COUNT(*) returns zero when no records match.
+    // Fallback protects against an unexpectedly missing result.
+    res.json({
+      leadsToday: Number(result?.leadsToday ?? 0)
+    });
   });
 
   app.get('/api/leads', requireUser, (req, res) => {
@@ -93,7 +133,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   //   res.json({ ...lead, notes });
   // });
 
-    app.get('/api/leads/:id', requireUser, (req, res) => {
+  app.get('/api/leads/:id', requireUser, (req, res) => {
     const scope = leadScope(req.user);
 
     const lead = db.prepare(`
@@ -128,7 +168,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   //   res.status(201).json({ id: Number(result.lastInsertRowid) });
   // });
 
-    app.post('/api/leads/:id/notes', requireUser, (req, res) => {
+  app.post('/api/leads/:id/notes', requireUser, (req, res) => {
     const text = req.body?.text?.trim();
 
     if (!text) {
